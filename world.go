@@ -11,6 +11,13 @@ const (
 	screenHeight = 600
 )
 
+type Ray struct {
+	depth       float64
+	hitX        float64
+	hitY        float64
+	verticalHit bool
+}
+
 type World struct {
 	cam *Camera
 	m   Map
@@ -23,36 +30,50 @@ func MakeWorld() World {
 	}
 }
 
-func (w *World) ProjectRays() []float64 {
+func (w *World) ProjectRays() []Ray {
 	fov := math.Pi / 3
 	numRays := 320
-	depths := make([]float64, numRays)
+	depths := make([]Ray, numRays)
 
 	for ray := 0; ray < numRays; ray++ {
 		angle := w.cam.angle - fov/2 + fov*float64(ray)/float64(numRays)
 
-		for d := 0.0; d < 20; d += 0.05 {
+		hit := false
+
+		for d := 0.0; d < 30; d += 0.05 {
 			x := w.cam.pos.X + d*math.Cos(angle)
 			y := w.cam.pos.Y + d*math.Sin(angle)
+
+			hitX := x - math.Floor(x)
+			hitY := y - math.Floor(y)
 
 			tileX := int(x)
 			tileY := int(y)
 
 			if tileX >= 0 && tileX < 16 && tileY >= 0 && tileY < 16 {
 				if w.m.M[tileY][tileX] == 1 {
-					depths[ray] = d * math.Cos(angle-w.cam.angle)
+					dx := math.Min(hitX, 1-hitX)
+					dy := math.Min(hitY, 1-hitY)
 
-					raylib.DrawLine(
-						int32(w.cam.pos.X*64),
-						int32(w.cam.pos.Y*64),
-						int32(x*64),
-						int32(y*64),
-						raylib.Blue,
-					)
+					vertical := dx < dy
+
+					depths[ray] = Ray{
+						depth:       d * math.Cos(angle-w.cam.angle),
+						hitX:        hitX,
+						hitY:        hitY,
+						verticalHit: vertical,
+					}
+					hit = true
 					break
 				}
 			} else {
 				break
+			}
+		}
+
+		if !hit {
+			depths[ray] = Ray{
+				depth: 30,
 			}
 		}
 	}
@@ -60,31 +81,71 @@ func (w *World) ProjectRays() []float64 {
 	return depths
 }
 
-func (w *World) Render(RayDepths []float64) {
+func (w *World) Render(rays []Ray, texture [225][225]raylib.Color) {
+	// sky and floor
 	raylib.DrawRectangle(0, 0, screenWidth, screenHeight/2, raylib.SkyBlue)
 	raylib.DrawRectangle(0, screenHeight/2, screenWidth, screenHeight/2, raylib.DarkGreen)
 
-	numRays := float64(len(RayDepths))
-	wWidth := float64(screenWidth) / numRays
+	numRays := len(rays)
 
-	for i, depth := range RayDepths {
-		if depth < 0.1 {
-			depth = 0.1
+	textureWidth := 225
+	textureHeight := 225
+
+	for i := 0; i < numRays; i++ {
+		ray := rays[i]
+		screenX := int32(float64(i) * float64(screenWidth) / float64(numRays))
+		nextX := int32(float64(i+1) * float64(screenWidth) / float64(numRays))
+		columnWidth := nextX - screenX
+
+		if ray.depth <= 0 {
+			continue
 		}
 
-		lineHeight := float64(screenHeight) / depth
+		if ray.depth < 0.0001 {
+			ray.depth = 0.0001
+		}
+
+		lineHeight := float64(screenHeight) / ray.depth
 		if lineHeight > float64(screenHeight) {
 			lineHeight = float64(screenHeight)
 		}
 
-		colorValue := uint8(255 - int(depth*10))
-		if colorValue < 50 {
-			colorValue = 50
+		fx := ray.hitX - math.Floor(ray.hitX)
+		fy := ray.hitY - math.Floor(ray.hitY)
+
+		var texX int
+
+		if ray.verticalHit {
+			texX = int(fy * float64(textureWidth))
+		} else {
+			texX = int(fx * float64(textureWidth))
 		}
 
-		raylib.DrawRectangleRec(
-			raylib.NewRectangle(float32(float64(i)*wWidth), float32(screenHeight/2-int(lineHeight)/2), float32(wWidth)+1.0, float32(lineHeight)),
-			raylib.Color{R: colorValue, G: colorValue, B: colorValue, A: 255},
-		)
+		if texX < 0 {
+			texX = 0
+		}
+		if texX >= textureWidth {
+			texX = textureWidth - 1
+		}
+
+		startY := int32(float64(screenHeight)/2 - lineHeight/2)
+
+		for y := 0; y < int(lineHeight); y++ {
+
+			texY := int(float64(y) * float64(textureHeight) / lineHeight)
+
+			if texY < 0 {
+				texY = 0
+			}
+			if texY >= textureHeight {
+				texY = textureHeight - 1
+			}
+
+			color := texture[texY][texX]
+
+			screenY := startY + int32(y)
+
+			raylib.DrawRectangle(screenX, screenY, columnWidth, 1, color)
+		}
 	}
 }
